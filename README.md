@@ -13,6 +13,28 @@ This directory contains a reusable async pipeline framework under `src/pipeline/
 
 ## Quick start
 
+### Use from another project
+
+Install from a local path:
+
+```bash
+python -m pip install /absolute/path/to/SnapFlow
+```
+
+Or install from Git:
+
+```bash
+python -m pip install "git+https://github.com/<org>/<repo>.git"
+```
+
+Then import from either namespace:
+
+```python
+from snapflow import AsyncPipelineRunner, InMemoryStore
+# or
+from pipeline import AsyncPipelineRunner, InMemoryStore
+```
+
 ### 1) Install dependencies
 
 From this folder:
