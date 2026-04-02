@@ -1,104 +1,92 @@
 from __future__ import annotations
 
 import asyncio
-import os
 from pathlib import Path
 
-from pipeline.gates import ThresholdGate
-from pipeline.interfaces import Stage
-from pipeline.queues import RedisStreamQueue
-from pipeline.runner import AsyncPipelineRunner
-from pipeline.store import SqliteStore
-from pipeline.types import Message, StageResult
+from snapflow import (
+    BlockedError,
+    ErrorCategory,
+    Executor,
+    Gate,
+    PipelineRunner,
+    SQLiteQueueAdapter,
+    SQLiteStoreAdapter,
+    StageNode,
+    StageResult,
+    StateContext,
+    Topology,
+)
 
 
-class IngestStage(Stage):
-    name = "ingest"
-
-    async def execute(self, message: Message) -> StageResult:
-        raw = str(message.payload.get("text", "")).strip()
+class IngestExecutor(Executor[dict]):
+    async def execute(self, ctx: StateContext[dict]) -> StageResult[dict]:
+        raw = str(ctx.data.get("text", "")).strip()
         return StageResult.ok({"text": raw, "confidence": 0.4})
 
 
-class EnrichStage(Stage):
-    name = "enrich"
-
-    async def execute(self, message: Message) -> StageResult:
-        text = message.payload["text"]
-        confidence = min(1.0, float(message.payload.get("confidence", 0.0)) + 0.35)
-        return StageResult.ok({"text": text, "confidence": confidence, "tokens": len(text.split())})
-
-
-class FinalizeStage(Stage):
-    name = "finalize"
-
-    async def execute(self, message: Message) -> StageResult:
+class EnrichExecutor(Executor[dict]):
+    async def execute(self, ctx: StateContext[dict]) -> StageResult[dict]:
+        text = str(ctx.data["text"])
+        confidence = min(1.0, float(ctx.data.get("confidence", 0.0)) + 0.35)
         return StageResult.ok(
             {
-                "accepted": True,
-                "confidence": message.payload["confidence"],
-                "token_count": message.payload["tokens"],
+                "text": text,
+                "confidence": confidence,
+                "tokens": len(text.split()),
             }
         )
 
 
-def _queue_factory(stage_name: str):
-    use_redis = os.getenv("PIPELINE_DEMO_REDIS", "0") == "1"
-    if not use_redis:
-        return None
+class FinalizeExecutor(Executor[dict]):
+    async def execute(self, ctx: StateContext[dict]) -> StageResult[dict]:
+        return StageResult.ok(
+            {
+                "accepted": True,
+                "confidence": ctx.data["confidence"],
+                "token_count": ctx.data["tokens"],
+            }
+        )
 
-    redis_url = os.getenv("PIPELINE_DEMO_REDIS_URL", "redis://localhost:6379/0")
-    stream_name = f"pipeline-demo:{stage_name}"
-    return RedisStreamQueue(stream_name=stream_name, url=redis_url)
+
+class ConfidenceGate(Gate):
+    def evaluate(self, ctx: StateContext[dict]) -> str | None:
+        if float(ctx.data.get("confidence", 0.0)) >= 0.8:
+            return "finalize"
+        if ctx.attempt >= 3:
+            raise BlockedError("confidence never reached threshold", ErrorCategory.MAX_ATTEMPTS)
+        return "enrich"
 
 
 async def main() -> None:
     db_path = Path("pipeline_demo.sqlite3")
-    store = SqliteStore(str(db_path))
 
-    queue_factory = None
-    if os.getenv("PIPELINE_DEMO_REDIS", "0") == "1":
-        queue_factory = lambda stage_name: _queue_factory(stage_name)  # noqa: E731
-
-    runner = AsyncPipelineRunner(
-        stages=[IngestStage(), EnrichStage(), FinalizeStage()],
-        store=store,
-        gates={
-            "enrich": ThresholdGate(
-                field="confidence",
-                minimum=0.8,
-                loop_target="enrich",
-                max_attempts=3,
-            )
-        },
-        queue_factory=queue_factory,
+    topology = Topology(
+        stages=[
+            StageNode(id="ingest", executor=IngestExecutor),
+            StageNode(id="enrich", executor=EnrichExecutor, gate=ConfidenceGate()),
+            StageNode(id="finalize", executor=FinalizeExecutor),
+        ],
+        edges=[("ingest", "enrich"), ("enrich", "finalize")],
+        queue_backend=SQLiteQueueAdapter(str(db_path)),
+        store_backend=SQLiteStoreAdapter(str(db_path)),
     )
 
-    try:
-        run_record = await runner.run_until_complete(
-            payload={"text": "Persistent demo payload"},
-            timeout=5,
-        )
-        if run_record is None:
-            raise RuntimeError("Run record was not found")
+    runner = PipelineRunner(topology)
 
-        print("Run status (during run):", run_record.status.value)
+    try:
+        correlation_id = await runner.run_until_complete(data={"text": "Persistent demo payload"}, timeout=5)
         print("SQLite file:", db_path.resolve())
 
-        # Re-open through a fresh store instance to prove persistence is on disk.
-        reloaded_store = SqliteStore(str(db_path))
-        reloaded_run = await reloaded_store.get_status(run_record.run_id)
-        if reloaded_run is None:
+        reloaded_store = SQLiteStoreAdapter(str(db_path))
+        reloaded_run = await reloaded_store.get_run(correlation_id)
+        reloaded_ctx = await reloaded_store.load_context(correlation_id)
+
+        if reloaded_run is None or reloaded_ctx is None:
             raise RuntimeError("Persisted run was not found in SQLite")
 
         print("Run status (reloaded):", reloaded_run.status.value)
-        print("Persisted stage records:")
-        for stage_name in ["ingest", "enrich", "finalize"]:
-            result = await reloaded_store.load(reloaded_run.run_id, stage_name)
-            if result is None:
-                print(f"  - {stage_name}: no record")
-                continue
-            print(f"  - {stage_name}: success={result.success}, output={result.output}")
+        print("Current stage:", reloaded_ctx.current_stage)
+        print("Final data:", reloaded_ctx.data)
     finally:
         await runner.shutdown()
 

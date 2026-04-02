@@ -10,7 +10,7 @@ readme = "README.md"
 requires-python = ">=3.10"
 authors = [{ name = "SnapFlow Contributors" }]
 license = { text = "MIT" }
-keywords = ["pipeline", "async", "workflow", "orchestration"]
+keywords = ["pipeline", "async", "workflow", "orchestration", "DAG", "state-machine", "automation"]
 classifiers = [
 	"Development Status :: 3 - Alpha",
 	"Intended Audience :: Developers",
@@ -35,11 +35,22 @@ Homepage = "https://github.com/<org>/<repo>"
 Repository = "https://github.com/<org>/<repo>"
 Issues = "https://github.com/<org>/<repo>/issues"
 
+[project.scripts]
+snapflow = "snapflow.cli.main:main"
+
 [project.optional-dependencies]
+cli = [
+	"typer>=0.12",
+]
+tui = [
+	"textual>=0.60",
+]
 all = [
 	"aiosqlite>=0.20",
 	"asyncpg>=0.29",
 	"redis>=5.0",
+	"typer>=0.12",
+	"textual>=0.60",
 ]
 dev = [
 	"aiosqlite>=0.20",
@@ -47,6 +58,8 @@ dev = [
 	"pytest>=8.2",
 	"pytest-asyncio>=0.24",
 	"redis>=5.0",
+	"typer>=0.12",
+	"textual>=0.60",
 ]
 full = [
 	"aiosqlite>=0.20",
@@ -54,6 +67,8 @@ full = [
 	"pytest>=8.2",
 	"pytest-asyncio>=0.24",
 	"redis>=5.0",
+	"typer>=0.12",
+	"textual>=0.60",
 ]
 
 [tool.setuptools]
