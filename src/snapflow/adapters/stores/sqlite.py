@@ -246,8 +246,8 @@ class SQLiteStoreAdapter(StoreAdapter):
         aiosqlite = self._import_aiosqlite()
         async with aiosqlite.connect(self._db_path) as conn:
             await conn.execute(
-                "UPDATE dlq_messages SET redriven_at = ? WHERE id = ?",
-                (_utcnow().isoformat(), dlq_entry_id),
+                "DELETE FROM dlq_messages WHERE id = ? AND redriven_at IS NULL",
+                (dlq_entry_id,),
             )
             await conn.commit()
 

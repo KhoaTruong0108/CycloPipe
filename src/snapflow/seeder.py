@@ -5,7 +5,6 @@ from abc import ABC, abstractmethod
 from typing import Any, Callable, Generic, TypeVar
 
 import orjson
-import typer
 
 from .runner.pipeline import PipelineRunner
 
@@ -25,7 +24,12 @@ class PipelineSeeder(ABC, Generic[T]):
         return await self.runner.run(data)
 
     @classmethod
-    def as_cli(cls, runner: PipelineRunner) -> typer.Typer:
+    def as_cli(cls, runner: PipelineRunner) -> Any:
+        try:
+            import typer
+        except ImportError as exc:
+            raise RuntimeError("typer is required to use PipelineSeeder.as_cli") from exc
+
         app = typer.Typer(help="Pipeline seeding commands")
 
         @app.command("seed")

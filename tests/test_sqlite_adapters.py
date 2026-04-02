@@ -103,4 +103,4 @@ async def test_sqlite_store_context_runs_and_dlq(tmp_path) -> None:
 
     await store.mark_redriven(entry_id)
     redriven = await store.list_dlq("global_dlq", limit=10, offset=0)
-    assert redriven[0].redriven_at is not None
+    assert redriven == []

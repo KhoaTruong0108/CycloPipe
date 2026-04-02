@@ -9,12 +9,11 @@ description = "A generic circular pipeline framework"
 readme = "README.md"
 requires-python = ">=3.10"
 authors = [{ name = "SnapFlow Contributors" }]
-license = { text = "MIT" }
+license = "MIT"
 keywords = ["pipeline", "async", "workflow", "orchestration", "DAG", "state-machine", "automation"]
 classifiers = [
 	"Development Status :: 3 - Alpha",
 	"Intended Audience :: Developers",
-	"License :: OSI Approved :: MIT License",
 	"Programming Language :: Python :: 3",
 	"Programming Language :: Python :: 3 :: Only",
 	"Programming Language :: Python :: 3.10",
@@ -28,6 +27,7 @@ dependencies = [
 	"pydantic>=2.8",
 	"pydantic-settings>=2.4",
 	"structlog>=24.2",
+	"typer>=0.12",
 ]
 
 [project.urls]
