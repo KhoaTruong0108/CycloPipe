@@ -1,21 +1,38 @@
 from __future__ import annotations
 
+from typing import Callable, Any
 
-def create_tui_app():
+from pydantic import BaseModel, ConfigDict
+
+
+class TuiTabSpec(BaseModel):
+    model_config = ConfigDict(arbitrary_types_allowed=True)
+
+    title: str
+    factory: Callable[[], Any]
+
+
+def build_tui_tabs(extra_tabs: list[TuiTabSpec] | None = None) -> list[TuiTabSpec]:
+    from .screens.dashboard import dashboard_content
+    from .screens.dlq_browser import dlq_browser_content
+
+    tabs = [
+        TuiTabSpec(title="Dashboard", factory=dashboard_content),
+        TuiTabSpec(title="DLQ Browser", factory=dlq_browser_content),
+    ]
+    return tabs + list(extra_tabs or [])
+
+
+def create_tui_app(extra_tabs: list[TuiTabSpec] | None = None):
     """Create the Textual app lazily so textual is optional at runtime."""
     try:
         from textual.app import App
         from textual.containers import Container
         from textual.widgets import Footer, Header, TabbedContent, TabPane
-
-        from .screens.dashboard import dashboard_content
-        from .screens.dlq_browser import dlq_browser_content
-        from .screens.queue_depths import queue_depths_content
-        from .screens.run_inspector import run_inspector_content
-        from .screens.stage_monitor import stage_monitor_content
-        from .store_provider import build_stage_monitor_provider_from_env
     except ImportError as exc:
         raise RuntimeError("textual package is required for the TUI") from exc
+
+    tabs = build_tui_tabs(extra_tabs)
 
     class SnapflowTUI(App):
         TITLE = "SnapFlow TUI"
@@ -30,15 +47,19 @@ def create_tui_app():
         }
 
         #runs-table,
+        #queue-control-table,
         #dlq-table,
-        #in-process-table,
         #blocked-table {
             height: 1fr;
         }
 
         #run-details,
         #dlq-details,
-        #stage-details {
+        #queue-control-details {
+            width: 1fr;
+        }
+
+        #queue-control-details-pane {
             height: 8;
             overflow: auto;
         }
@@ -48,16 +69,9 @@ def create_tui_app():
             yield Header()
             with Container():
                 with TabbedContent():
-                    with TabPane("Stage Monitor"):
-                        yield stage_monitor_content(build_stage_monitor_provider_from_env())
-                    with TabPane("Dashboard"):
-                        yield dashboard_content()
-                    with TabPane("Queue Depths"):
-                        yield queue_depths_content()
-                    with TabPane("Run Inspector"):
-                        yield run_inspector_content()
-                    with TabPane("DLQ Browser"):
-                        yield dlq_browser_content()
+                    for tab in tabs:
+                        with TabPane(tab.title):
+                            yield tab.factory()
             yield Footer()
 
     return SnapflowTUI()

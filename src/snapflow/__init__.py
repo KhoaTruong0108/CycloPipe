@@ -16,20 +16,26 @@ from .gates.passthrough import PassthroughGate
 from .interfaces.artifact import ArtifactRegistry
 from .interfaces.executor import Executor
 from .interfaces.gate import Gate
+from .integrity import IntegrityChecker, IntegrityIssue
 from .interfaces.queue import QueueAdapter
 from .interfaces.store import StoreAdapter
+from .admin import RuntimeAdmin
+from .runtime import RuntimeController
 from .runner import PipelineRunner
-from .seeder import PipelineSeeder
+from .seeder import DuplicatePolicy, PipelineSeeder, SeedRequest, SeedResult
 
 __all__ = [
     "ArtifactRef",
     "ArtifactRegistry",
     "BlockedError",
     "DLQEntry",
+    "DuplicatePolicy",
     "Edge",
     "ErrorCategory",
     "Executor",
     "Gate",
+    "IntegrityChecker",
+    "IntegrityIssue",
     "InMemoryQueueAdapter",
     "InMemoryStoreAdapter",
     "LocalArtifactRegistry",
@@ -41,6 +47,8 @@ __all__ = [
     "RedisQueueAdapter",
     "RunRecord",
     "RunStatus",
+    "RuntimeAdmin",
+    "RuntimeController",
     "S3ArtifactRegistry",
     "SQLiteQueueAdapter",
     "SQLiteStoreAdapter",
@@ -48,5 +56,7 @@ __all__ = [
     "StageResult",
     "StateContext",
     "StoreAdapter",
+    "SeedRequest",
+    "SeedResult",
     "Topology",
 ]

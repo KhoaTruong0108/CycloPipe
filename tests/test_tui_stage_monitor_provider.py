@@ -142,3 +142,21 @@ async def test_stage_monitor_provider_lists_rows_for_schema_variants(tmp_path, i
     assert details is not None
     assert details["run"]["status"] == "blocked"
     assert details["context"]["current_stage"] == "scoring"
+
+
+@pytest.mark.asyncio
+async def test_stage_monitor_provider_redrive_uses_runtime_controller(tmp_path) -> None:
+    db_path = str(tmp_path / "provider-redrive.sqlite3")
+    _bootstrap_schema(db_path, id_column="correlation_id")
+    _seed_data(db_path, id_column="correlation_id")
+
+    store = SQLiteStoreAdapter(db_path)
+    provider = SQLiteStageMonitorProvider(store)
+
+    await provider.invoke_action("run-1", "redrive")
+
+    details = await provider.get_details("run-1")
+    assert details is not None
+    assert details["run"]["status"] == "running"
+    assert details["context"]["attempt"] == 0
+    assert details["dlq"] == []

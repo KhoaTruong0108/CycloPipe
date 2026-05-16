@@ -4,11 +4,12 @@ import asyncio
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+from uuid import uuid4
 
 import orjson
 
 from ...core.context import StateContext
-from ...core.records import DLQEntry, RunRecord, RunStatus
+from ...core.records import DLQEntry, RunRecord, RunStatus, RuntimeEvent
 from ...interfaces.store import StoreAdapter
 
 
@@ -215,6 +216,7 @@ class SQLiteStoreAdapter(StoreAdapter):
                        created_at, redriven_at
                 FROM dlq_messages
                 WHERE queue_name = ?
+                                    AND redriven_at IS NULL
                 ORDER BY created_at DESC
                 LIMIT ? OFFSET ?
                 """,
@@ -241,15 +243,114 @@ class SQLiteStoreAdapter(StoreAdapter):
             )
         return entries
 
+    async def get_dlq_entry(self, dlq_entry_id: str) -> DLQEntry | None:
+        await self._ensure_initialized()
+        aiosqlite = self._import_aiosqlite()
+        async with aiosqlite.connect(self._db_path) as conn:
+            cursor = await conn.execute(
+                """
+                SELECT id, queue_name, correlation_id, stage_name, attempt,
+                       error_category, error_message, context_snapshot,
+                       created_at, redriven_at
+                FROM dlq_messages
+                WHERE id = ?
+                """,
+                (dlq_entry_id,),
+            )
+            row = await cursor.fetchone()
+
+        if row is None:
+            return None
+
+        return DLQEntry(
+            id=row[0],
+            queue_name=row[1],
+            correlation_id=row[2],
+            stage_name=row[3],
+            attempt=row[4],
+            error_category=row[5],
+            error_message=row[6],
+            context_snapshot=StateContext[Any].model_validate(orjson.loads(row[7])),
+            created_at=row[8],
+            redriven_at=row[9],
+        )
+
     async def mark_redriven(self, dlq_entry_id: str) -> None:
         await self._ensure_initialized()
         aiosqlite = self._import_aiosqlite()
         async with aiosqlite.connect(self._db_path) as conn:
             await conn.execute(
-                "DELETE FROM dlq_messages WHERE id = ? AND redriven_at IS NULL",
-                (dlq_entry_id,),
+                "UPDATE dlq_messages SET redriven_at = ? WHERE id = ? AND redriven_at IS NULL",
+                (_utcnow().isoformat(), dlq_entry_id),
             )
             await conn.commit()
+
+    async def clear_dlq_for_run(self, correlation_id: str) -> int:
+        await self._ensure_initialized()
+        aiosqlite = self._import_aiosqlite()
+        async with aiosqlite.connect(self._db_path) as conn:
+            cursor = await conn.execute(
+                "DELETE FROM dlq_messages WHERE correlation_id = ? AND redriven_at IS NULL",
+                (correlation_id,),
+            )
+            await conn.commit()
+            return int(cursor.rowcount or 0)
+
+    async def record_runtime_event(self, event: RuntimeEvent) -> None:
+        await self._ensure_initialized()
+        aiosqlite = self._import_aiosqlite()
+        payload = event.model_dump(mode="json")
+        async with aiosqlite.connect(self._db_path) as conn:
+            await conn.execute(
+                """
+                INSERT INTO runtime_events (
+                    id, correlation_id, event_type, stage_name,
+                    actor, reason, payload_json, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    payload["id"] or str(uuid4()),
+                    payload["correlation_id"],
+                    payload["event_type"],
+                    payload["stage_name"],
+                    payload["actor"],
+                    payload["reason"],
+                    orjson.dumps(payload["payload"]).decode("utf-8"),
+                    payload["created_at"],
+                ),
+            )
+            await conn.commit()
+
+    async def list_runtime_events(self, correlation_id: str, limit: int, offset: int) -> list[RuntimeEvent]:
+        await self._ensure_initialized()
+        aiosqlite = self._import_aiosqlite()
+        async with aiosqlite.connect(self._db_path) as conn:
+            cursor = await conn.execute(
+                """
+                SELECT id, correlation_id, event_type, stage_name,
+                       actor, reason, payload_json, created_at
+                FROM runtime_events
+                WHERE correlation_id = ?
+                ORDER BY created_at DESC
+                LIMIT ? OFFSET ?
+                """,
+                (correlation_id, limit, offset),
+            )
+            rows = await cursor.fetchall()
+
+        return [
+            RuntimeEvent(
+                id=row[0],
+                correlation_id=row[1],
+                event_type=row[2],
+                stage_name=row[3],
+                actor=row[4],
+                reason=row[5],
+                payload=orjson.loads(row[6]),
+                created_at=row[7],
+            )
+            for row in rows
+        ]
 
     async def _ensure_initialized(self) -> None:
         if self._initialized:
@@ -311,6 +412,23 @@ class SQLiteStoreAdapter(StoreAdapter):
                 )
                 await conn.execute(
                     "CREATE INDEX IF NOT EXISTS idx_runs_status ON pipeline_runs (status, updated_at)"
+                )
+                await conn.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS runtime_events (
+                        id TEXT PRIMARY KEY,
+                        correlation_id TEXT NOT NULL,
+                        event_type TEXT NOT NULL,
+                        stage_name TEXT,
+                        actor TEXT NOT NULL,
+                        reason TEXT NOT NULL DEFAULT '',
+                        payload_json TEXT NOT NULL,
+                        created_at TEXT NOT NULL
+                    )
+                    """
+                )
+                await conn.execute(
+                    "CREATE INDEX IF NOT EXISTS idx_runtime_events_corr ON runtime_events (correlation_id, created_at DESC)"
                 )
                 await conn.commit()
 

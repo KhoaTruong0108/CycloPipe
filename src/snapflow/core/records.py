@@ -43,3 +43,16 @@ class DLQEntry(BaseModel):
     context_snapshot: StateContext
     created_at: datetime = Field(default_factory=_utcnow)
     redriven_at: datetime | None = None
+
+
+class RuntimeEvent(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    id: str
+    correlation_id: str
+    event_type: str
+    stage_name: str | None = None
+    actor: str = "system"
+    reason: str = ""
+    payload: dict[str, object] = Field(default_factory=dict)
+    created_at: datetime = Field(default_factory=_utcnow)

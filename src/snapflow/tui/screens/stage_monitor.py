@@ -21,6 +21,7 @@ def stage_monitor_content(provider: StageMonitorProvider):
             super().__init__()
             self._provider = provider
             self._active_stage = ""
+            self._selected_row_id: str | None = None
             self._stage_option_values: tuple[str, ...] = ()
 
         def compose(self):
@@ -46,6 +47,12 @@ def stage_monitor_content(provider: StageMonitorProvider):
             details = self.query_one("#stage-details", Static)
             search = self.query_one("#stage-search", Input).value
             in_table = self.query_one("#in-process-table", DataTable)
+            current_row_id = self._selected_row_id
+
+            if in_table.row_count and in_table.is_valid_row_index(in_table.cursor_row):
+                current_cell = in_table.coordinate_to_cell_key(in_table.cursor_coordinate)
+                if current_cell.row_key is not None:
+                    current_row_id = str(current_cell.row_key.value)
 
             try:
                 names = await self._provider.list_stage_names()
@@ -87,8 +94,11 @@ def stage_monitor_content(provider: StageMonitorProvider):
                     )
 
                 in_table.clear(columns=False)
+                visible_row_ids: set[str] = set()
 
-                for index, row in enumerate(in_rows):
+                for row in in_rows:
+                    row_key = f"in:{row.id}"
+                    visible_row_ids.add(row_key)
                     in_table.add_row(
                         row.id,
                         row.artifact,
@@ -96,7 +106,17 @@ def stage_monitor_content(provider: StageMonitorProvider):
                         row.status,
                         str(row.attempt),
                         row.updated_at,
-                        key=f"in:{row.id}:{index}",
+                        key=row_key,
+                    )
+
+                self._selected_row_id = current_row_id
+                if self._selected_row_id not in visible_row_ids:
+                    self._selected_row_id = None
+                elif self._selected_row_id is not None:
+                    in_table.move_cursor(
+                        row=in_table.get_row_index(self._selected_row_id),
+                        animate=False,
+                        scroll=False,
                     )
 
                 details.update(
@@ -127,10 +147,12 @@ def stage_monitor_content(provider: StageMonitorProvider):
             details = self.query_one("#stage-details", Static)
             row_key = event.row_key
             if row_key is None:
+                self._selected_row_id = None
                 return
 
             key = str(row_key.value)
-            _, row_id, _ = key.split(":", maxsplit=2)
+            self._selected_row_id = key
+            _, row_id = key.split(":", maxsplit=1)
             payload = await self._provider.get_details(row_id)
             if payload is None:
                 details.update("No details found")

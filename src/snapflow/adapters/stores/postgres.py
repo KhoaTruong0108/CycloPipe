@@ -3,7 +3,7 @@ from __future__ import annotations
 from typing import Any
 
 from ...core.context import StateContext
-from ...core.records import DLQEntry, RunRecord, RunStatus
+from ...core.records import DLQEntry, RunRecord, RunStatus, RuntimeEvent
 from ...interfaces.store import StoreAdapter
 
 
@@ -43,8 +43,20 @@ class PostgresStoreAdapter(StoreAdapter):
     async def list_dlq(self, queue_name: str, limit: int, offset: int) -> list[DLQEntry]:
         raise NotImplementedError("PostgresStoreAdapter.list_dlq is not implemented yet")
 
+    async def get_dlq_entry(self, dlq_entry_id: str) -> DLQEntry | None:
+        raise NotImplementedError("PostgresStoreAdapter.get_dlq_entry is not implemented yet")
+
     async def mark_redriven(self, dlq_entry_id: str) -> None:
         raise NotImplementedError("PostgresStoreAdapter.mark_redriven is not implemented yet")
+
+    async def clear_dlq_for_run(self, correlation_id: str) -> int:
+        raise NotImplementedError("PostgresStoreAdapter.clear_dlq_for_run is not implemented yet")
+
+    async def record_runtime_event(self, event: RuntimeEvent) -> None:
+        raise NotImplementedError("PostgresStoreAdapter.record_runtime_event is not implemented yet")
+
+    async def list_runtime_events(self, correlation_id: str, limit: int, offset: int) -> list[RuntimeEvent]:
+        raise NotImplementedError("PostgresStoreAdapter.list_runtime_events is not implemented yet")
 
     @staticmethod
     def _import_asyncpg_module():

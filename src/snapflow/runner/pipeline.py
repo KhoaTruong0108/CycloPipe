@@ -30,6 +30,7 @@ class PipelineRunner:
         self._default_stage_timeout_ms = default_stage_timeout_ms
         self._stop_event = asyncio.Event()
         self._worker_tasks: list[asyncio.Task[None]] = []
+        self._active_stage_ids: set[str] = set()
         self._started = False
 
         self._stage_order = {stage.id: index for index, stage in enumerate(topology.stages)}
@@ -43,9 +44,6 @@ class PipelineRunner:
         )
 
     async def start(self, stage_ids: list[str] | None = None) -> None:
-        if self._started:
-            return
-
         self._stop_event.clear()
         selected = set(stage_ids) if stage_ids is not None else None
         known_ids = {stage.id for stage in self._topology.stages}
@@ -54,8 +52,13 @@ class PipelineRunner:
             if unknown:
                 raise ValueError(f"Unknown stage ids: {', '.join(sorted(unknown))}")
 
+        target_stage_ids = (selected if selected is not None else known_ids) - self._active_stage_ids
+        if not target_stage_ids:
+            self._started = bool(self._worker_tasks)
+            return
+
         for stage in self._topology.stages:
-            if selected is not None and stage.id not in selected:
+            if stage.id not in target_stage_ids:
                 continue
             worker_count = stage.concurrency or 1
             for _ in range(worker_count):
@@ -76,26 +79,42 @@ class PipelineRunner:
                     timeout_ms=stage.timeout_ms or self._default_stage_timeout_ms,
                 )
                 self._worker_tasks.append(asyncio.create_task(controller.run(self._stop_event)))
+            self._active_stage_ids.add(stage.id)
 
         self._started = True
 
     async def run(self, data: Any, metadata: dict[str, Any] | None = None) -> str:
+        return await self.enqueue_context(data=data, metadata=metadata)
+
+    async def enqueue_context(
+        self,
+        *,
+        data: Any,
+        metadata: dict[str, Any] | None = None,
+        correlation_id: str | None = None,
+        stage_id: str | None = None,
+    ) -> str:
         if not self._started:
             await self.start()
 
-        first_stage = self._topology.stages[0].id
+        target_stage = stage_id or self._topology.stages[0].id
+        if target_stage not in self._stage_order:
+            raise ValueError(f"Unknown stage id: {target_stage}")
+
+        now = _utcnow()
         context = StateContext(
-            current_stage=first_stage,
+            correlation_id=correlation_id or StateContext.model_fields["correlation_id"].default_factory(),
+            current_stage=target_stage,
             data=data,
-            metadata=metadata or {},
-            created_at=_utcnow(),
-            updated_at=_utcnow(),
+            metadata=dict(metadata or {}),
+            created_at=now,
+            updated_at=now,
         )
 
         await self._topology.store_backend.save_context(context)
         await self._topology.store_backend.create_run(context.correlation_id, metadata=context.metadata)
         await self._topology.store_backend.set_run_status(context.correlation_id, RunStatus.RUNNING)
-        await self._topology.queue_backend.put(first_stage, context.correlation_id)
+        await self._topology.queue_backend.put(target_stage, context.correlation_id)
         return context.correlation_id
 
     async def run_until_complete(
@@ -143,5 +162,14 @@ class PipelineRunner:
             await asyncio.gather(*self._worker_tasks, return_exceptions=True)
         finally:
             self._worker_tasks.clear()
+            self._active_stage_ids.clear()
             self._started = False
             await self._topology.queue_backend.close()
+
+    @property
+    def topology(self) -> Topology:
+        return self._topology
+
+    @property
+    def active_stage_ids(self) -> set[str]:
+        return set(self._active_stage_ids)

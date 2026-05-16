@@ -5,7 +5,7 @@ from typing import Any
 import pytest
 
 from snapflow.core.context import StateContext
-from snapflow.core.records import DLQEntry, RunRecord, RunStatus
+from snapflow.core.records import DLQEntry, RunRecord, RunStatus, RuntimeEvent
 from snapflow.core.result import StageResult
 from snapflow.core.topology import StageNode, Topology
 from snapflow.interfaces.executor import Executor
@@ -63,8 +63,20 @@ class StubStore(StoreAdapter):
     async def list_dlq(self, queue_name: str, limit: int, offset: int) -> list[DLQEntry]:
         return []
 
+    async def get_dlq_entry(self, dlq_entry_id: str) -> DLQEntry | None:
+        return None
+
     async def mark_redriven(self, dlq_entry_id: str) -> None:
         return None
+
+    async def clear_dlq_for_run(self, correlation_id: str) -> int:
+        return 0
+
+    async def record_runtime_event(self, event: RuntimeEvent) -> None:
+        return None
+
+    async def list_runtime_events(self, correlation_id: str, limit: int, offset: int) -> list[RuntimeEvent]:
+        return []
 
 
 def _topology(stage_ids: list[str], edges: list[tuple[str, str]] | None = None) -> Topology:

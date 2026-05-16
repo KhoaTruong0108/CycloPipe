@@ -1,11 +1,14 @@
 from __future__ import annotations
 
 import asyncio
+import orjson
 
 import typer
 
 from ..core.records import RunStatus
+from ..runtime import RuntimeController
 from ._common import sqlite_store
+from ._common import sqlite_queue
 
 runs_app = typer.Typer(help="Run operations")
 
@@ -71,3 +74,55 @@ def cancel_run(
 
     asyncio.run(_run())
     typer.echo(f"Marked run '{correlation_id}' as error")
+
+
+@runs_app.command("restart")
+def restart_run(
+    correlation_id: str,
+    from_stage: str = typer.Option(..., "--from-stage"),
+    reset_attempt: bool = typer.Option(False, "--reset-attempt"),
+    clear_pending_dlq: bool = typer.Option(False, "--clear-pending-dlq"),
+    reason: str = typer.Option("", "--reason"),
+    db: str = typer.Option("pipeline.db", "--db", help="SQLite database path"),
+) -> None:
+    async def _run() -> None:
+        controller = RuntimeController(store=sqlite_store(db), queue=sqlite_queue(db))
+        await controller.restart_from_stage(
+            correlation_id,
+            from_stage,
+            reset_attempt=reset_attempt,
+            clear_pending_dlq=clear_pending_dlq,
+            reason=reason,
+        )
+
+    asyncio.run(_run())
+    typer.echo(f"Restarted run '{correlation_id}' from stage '{from_stage}'")
+
+
+@runs_app.command("retry-current")
+def retry_current_run(
+    correlation_id: str,
+    reason: str = typer.Option("", "--reason"),
+    db: str = typer.Option("pipeline.db", "--db", help="SQLite database path"),
+) -> None:
+    async def _run() -> None:
+        controller = RuntimeController(store=sqlite_store(db), queue=sqlite_queue(db))
+        await controller.retry_current_stage(correlation_id, reason=reason)
+
+    asyncio.run(_run())
+    typer.echo(f"Requeued current stage for run '{correlation_id}'")
+
+
+@runs_app.command("repair")
+def repair_run(
+    correlation_id: str,
+    policy: str = typer.Option("safe", "--policy"),
+    reason: str = typer.Option("", "--reason"),
+    db: str = typer.Option("pipeline.db", "--db", help="SQLite database path"),
+) -> None:
+    async def _run() -> dict[str, object]:
+        controller = RuntimeController(store=sqlite_store(db), queue=sqlite_queue(db))
+        return await controller.repair_run_state(correlation_id, policy=policy, reason=reason)
+
+    result = asyncio.run(_run())
+    typer.echo(orjson.dumps(result).decode("utf-8"))

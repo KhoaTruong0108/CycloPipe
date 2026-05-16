@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone
 from typing import Any
 
 import orjson
@@ -8,6 +7,7 @@ import orjson
 from ...adapters.queues.sqlite import SQLiteQueueAdapter
 from ...adapters.stores.sqlite import SQLiteStoreAdapter
 from ...core.records import RunStatus
+from ...runtime import RuntimeController
 from ..models.monitor_filter import MonitorFilter
 from ..models.monitor_row import MonitorRow
 
@@ -93,26 +93,12 @@ class SQLiteStageMonitorProvider:
         if action != "redrive":
             raise ValueError(f"Unknown action: {action}")
 
+        controller = RuntimeController(store=self._store, queue=self._queue, actor="tui")
         entries = await self._store.list_dlq("global_dlq", limit=2000, offset=0)
         for entry in entries:
             if entry.correlation_id != row_id or entry.redriven_at is not None:
                 continue
-            ctx = await self._store.load_context(entry.correlation_id)
-            if ctx is None:
-                continue
-
-            now = datetime.now(timezone.utc)
-            updated_ctx = ctx.model_copy(
-                update={
-                    "attempt": 0,
-                    "current_stage": entry.stage_name,
-                    "updated_at": now,
-                }
-            )
-            await self._store.save_context(updated_ctx)
-            await self._queue.put(entry.stage_name, entry.correlation_id)
-            await self._store.mark_redriven(entry.id)
-            await self._store.set_run_status(entry.correlation_id, RunStatus.RUNNING, reason="")
+            await controller.redrive_dlq_entry(entry.id, reason="tui redrive")
 
     async def _list_in_process_rows(self, f: MonitorFilter) -> list[MonitorRow]:
         rows: list[MonitorRow] = []

@@ -49,4 +49,6 @@ python -m pytest -q
 python example/demo_pipeline.py
 python example/demo_persistent_pipeline.py
 python example/demo_6_stage_pipeline.py --seed-count 5
+python example/demo_whole_flow.py
+python example/demo_whole_flow.py --tui
 ```

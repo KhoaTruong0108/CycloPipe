@@ -4,7 +4,7 @@ from abc import ABC, abstractmethod
 from typing import Any
 
 from ..core.context import StateContext
-from ..core.records import DLQEntry, RunRecord, RunStatus
+from ..core.records import DLQEntry, RunRecord, RunStatus, RuntimeEvent
 
 
 class StoreAdapter(ABC):
@@ -41,5 +41,21 @@ class StoreAdapter(ABC):
         ...
 
     @abstractmethod
+    async def get_dlq_entry(self, dlq_entry_id: str) -> DLQEntry | None:
+        ...
+
+    @abstractmethod
     async def mark_redriven(self, dlq_entry_id: str) -> None:
+        ...
+
+    @abstractmethod
+    async def clear_dlq_for_run(self, correlation_id: str) -> int:
+        ...
+
+    @abstractmethod
+    async def record_runtime_event(self, event: RuntimeEvent) -> None:
+        ...
+
+    @abstractmethod
+    async def list_runtime_events(self, correlation_id: str, limit: int, offset: int) -> list[RuntimeEvent]:
         ...

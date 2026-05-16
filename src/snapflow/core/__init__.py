@@ -1,5 +1,5 @@
 from .context import ArtifactRef, StateContext
-from .records import DLQEntry, RunRecord, RunStatus
+from .records import DLQEntry, RunRecord, RunStatus, RuntimeEvent
 from .result import BlockedError, ErrorCategory, StageResult
 from .topology import Edge, StageNode, Topology
 
@@ -11,6 +11,7 @@ __all__ = [
     "ErrorCategory",
     "RunRecord",
     "RunStatus",
+    "RuntimeEvent",
     "StageNode",
     "StageResult",
     "StateContext",

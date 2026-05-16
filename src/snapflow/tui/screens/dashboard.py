@@ -33,7 +33,36 @@ def dashboard_content():
                 blocked = sum(1 for run in runs if run.status == RunStatus.BLOCKED)
                 errored = sum(1 for run in runs if run.status == RunStatus.ERROR)
                 completion_rate = (completed / total * 100.0) if total > 0 else 0.0
+
+                await self._store._ensure_initialized()  # noqa: SLF001
+                aiosqlite = self._store._import_aiosqlite()  # noqa: SLF001
+
+                async with aiosqlite.connect(self._store._db_path) as conn:  # noqa: SLF001
+                    cursor = await conn.execute(
+                        """
+                        SELECT queue_name, correlation_id, created_at, delivery_count, locked_until
+                        FROM queue_messages
+                        ORDER BY created_at DESC
+                        LIMIT 10
+                        """
+                    )
+                    recent_messages = await cursor.fetchall()
+
                 refreshed_at = datetime.now(timezone.utc).strftime("%H:%M:%S")
+
+                queue_lines = [
+                    "",
+                    "Queue Messages (10 most recent)",
+                ]
+                if not recent_messages:
+                    queue_lines.append("No queued messages")
+                else:
+                    queue_lines.append("queue_name | correlation_id | delivery_count | created_at | locked")
+                    for queue_name, correlation_id, created_at, delivery_count, locked_until in recent_messages:
+                        locked = "yes" if locked_until is not None else "no"
+                        queue_lines.append(
+                            f"{queue_name} | {correlation_id} | {delivery_count} | {created_at:.3f} | {locked}"
+                        )
 
                 self.update(
                     "\n".join(
@@ -46,6 +75,7 @@ def dashboard_content():
                             f"Blocked: {blocked}",
                             f"Error: {errored}",
                             f"Completion rate: {completion_rate:.1f}%",
+                            *queue_lines,
                         ]
                     )
                 )

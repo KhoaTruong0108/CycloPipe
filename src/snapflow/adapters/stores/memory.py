@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 from ...core.context import StateContext
-from ...core.records import DLQEntry, RunRecord, RunStatus
+from ...core.records import DLQEntry, RunRecord, RunStatus, RuntimeEvent
 from ...interfaces.store import StoreAdapter
 
 
@@ -18,6 +18,7 @@ class InMemoryStoreAdapter(StoreAdapter):
         self._contexts: dict[str, StateContext[Any]] = {}
         self._runs: dict[str, RunRecord] = {}
         self._dlq_entries: dict[str, DLQEntry] = {}
+        self._runtime_events: dict[str, list[RuntimeEvent]] = {}
         self._lock = asyncio.Lock()
 
     async def save_context(self, ctx: StateContext[Any]) -> None:
@@ -71,9 +72,18 @@ class InMemoryStoreAdapter(StoreAdapter):
 
     async def list_dlq(self, queue_name: str, limit: int, offset: int) -> list[DLQEntry]:
         async with self._lock:
-            entries = [entry for entry in self._dlq_entries.values() if entry.queue_name == queue_name]
+            entries = [
+                entry
+                for entry in self._dlq_entries.values()
+                if entry.queue_name == queue_name and entry.redriven_at is None
+            ]
             entries = entries[offset : offset + limit]
             return [entry.model_copy(deep=True) for entry in entries]
+
+    async def get_dlq_entry(self, dlq_entry_id: str) -> DLQEntry | None:
+        async with self._lock:
+            entry = self._dlq_entries.get(dlq_entry_id)
+            return None if entry is None else entry.model_copy(deep=True)
 
     async def mark_redriven(self, dlq_entry_id: str) -> None:
         async with self._lock:
@@ -81,3 +91,25 @@ class InMemoryStoreAdapter(StoreAdapter):
             if existing is None:
                 return
             self._dlq_entries[dlq_entry_id] = existing.model_copy(update={"redriven_at": _utcnow()})
+
+    async def clear_dlq_for_run(self, correlation_id: str) -> int:
+        async with self._lock:
+            pending_ids = [
+                entry_id
+                for entry_id, entry in self._dlq_entries.items()
+                if entry.correlation_id == correlation_id and entry.redriven_at is None
+            ]
+            for entry_id in pending_ids:
+                del self._dlq_entries[entry_id]
+            return len(pending_ids)
+
+    async def record_runtime_event(self, event: RuntimeEvent) -> None:
+        async with self._lock:
+            events = self._runtime_events.setdefault(event.correlation_id, [])
+            events.append(event.model_copy(deep=True))
+
+    async def list_runtime_events(self, correlation_id: str, limit: int, offset: int) -> list[RuntimeEvent]:
+        async with self._lock:
+            events = self._runtime_events.get(correlation_id, [])
+            selected = events[offset : offset + limit]
+            return [event.model_copy(deep=True) for event in selected]

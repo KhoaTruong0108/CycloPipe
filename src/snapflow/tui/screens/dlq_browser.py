@@ -29,7 +29,7 @@ def dlq_browser_content():
         async def on_mount(self) -> None:
             table = self.query_one("#dlq-table", DataTable)
             table.cursor_type = "row"
-            table.add_columns("Entry ID", "Correlation ID", "Stage", "Category")
+            table.add_columns("Entry ID", "Correlation ID", "Stage", "Category", "Status", "Reason", "Updated At")
             self.set_interval(5.0, self._schedule_refresh)
             self._schedule_refresh()
 
@@ -40,6 +40,12 @@ def dlq_browser_content():
             queue_name = self.query_one("#dlq-queue", Input).value.strip() or "global_dlq"
             table = self.query_one("#dlq-table", DataTable)
             details = self.query_one("#dlq-details", Static)
+            current_entry_id = self._selected_entry_id
+
+            if table.row_count and table.is_valid_row_index(table.cursor_row):
+                current_cell = table.coordinate_to_cell_key(table.cursor_coordinate)
+                if current_cell.row_key is not None:
+                    current_entry_id = str(current_cell.row_key.value)
 
             try:
                 entries = await self._store.list_dlq(queue_name, limit=500, offset=0)
@@ -47,16 +53,28 @@ def dlq_browser_content():
                 table.clear(columns=False)
 
                 active_entry_ids = {entry.id for entry in active_entries}
+                self._selected_entry_id = current_entry_id
                 if self._selected_entry_id not in active_entry_ids:
                     self._selected_entry_id = None
 
                 for entry in active_entries:
+                    run = await self._store.get_run(entry.correlation_id)
                     table.add_row(
                         entry.id,
                         entry.correlation_id,
                         entry.stage_name,
                         entry.error_category.value,
+                        run.status.value if run is not None else "missing",
+                        run.reason if run is not None else "",
+                        str(run.updated_at) if run is not None else "",
                         key=entry.id,
+                    )
+
+                if self._selected_entry_id is not None:
+                    table.move_cursor(
+                        row=table.get_row_index(self._selected_entry_id),
+                        animate=False,
+                        scroll=False,
                     )
             except Exception as exc:
                 table.clear(columns=False)
